@@ -1,108 +1,111 @@
-# BigInt Calc Visualizer | 高精度算法可视化平台
+# BigInt Calc Visualizer
 
-> 一个基于 React 和 Gemini AI 的交互式 C++ 高精度算法可视化教学工具。
+> 通过动态数组、指针与 C++ 代码行同步展示高精度运算，帮助理解每一次进位、借位和余数变化。
 
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![React](https://img.shields.io/badge/React-19.0-61dafb.svg?style=flat-square&logo=react)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.0-blue.svg?style=flat-square&logo=typescript)
-![Gemini AI](https://img.shields.io/badge/Google-Gemini_2.5-8e44ad.svg?style=flat-square&logo=google-bard)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.0-38b2ac.svg?style=flat-square&logo=tailwind-css)
+<p align="center">
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&amp;logo=react&amp;logoColor=000000" alt="React 19"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=ffffff" alt="TypeScript 5.8"></a>
+  <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&amp;logo=vite&amp;logoColor=ffffff" alt="Vite 6"></a>
+  <a href="https://ai.google.dev/gemini-api/docs"><img src="https://img.shields.io/badge/Gemini-2.5_Flash-8E44AD?style=flat-square&amp;logo=google&amp;logoColor=ffffff" alt="Gemini 2.5 Flash"></a>
+</p>
+
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#支持算法">支持算法</a> ·
+  <a href="#ai-配置">AI 配置</a> ·
+  <a href="#构建">构建</a>
+</p>
 
 ## 简介
 
-在计算机科学和算法竞赛（如 OI、ACM/ICPC）中，C++ 的 `long long` 类型往往不足以处理超大整数的运算。**高精度算法**通过数组模拟人工计算过程来解决这一问题。
+BigInt Calc Visualizer 是一个基于 React 与 TypeScript 的 C++ 高精度算法教学工具。输入两个操作数后，可以逐步观察数组存储、循环指针、进位、借位、余数以及当前执行的源码行。
 
-本项目旨在将这些抽象的代码逻辑转化为直观的动态图形。通过同步显示**内存数组状态**、**指针移动**、**进位/借位逻辑**以及**源代码执行行**，帮助初学者深入理解高精度加、减、乘、除的底层原理。此外，项目集成了 **Google Gemini AI**，可实时为每一步操作提供自然语言解释。
+项目覆盖高精度加法、减法、乘法和除法，并接入 Gemini 2.5 Flash 为当前步骤生成中文解释。未配置 API Key 时，算法可视化仍可正常使用。
 
-## 主要特性
+## 核心功能
 
-- **全套算法支持**：
-  - 高精度加法（BigInt + BigInt）
-  - 高精度减法（BigInt - BigInt），自动处理负数结果
-  - 高精度乘法（BigInt × int / BigInt × BigInt）
-  - 高精度除法（BigInt ÷ int / BigInt ÷ BigInt）
-- **深度可视化**：
-  - 动态展示 `Vector` 数组内容的变化
-  - 高亮显示当前操作的数字块、进位（Carry）、借位（Borrow）和余数（Remainder）
-  - 清晰标记循环指针 `i`（外层）和 `j`（内层）的位置
-- **代码同步**：右侧实时显示对应的 C++ 源代码，并高亮当前正在执行的代码行
-- **AI 智能助教**：集成 Google Gemini 2.5 Flash 模型，点击 "AI Explain" 即可获取当前步骤的通俗解释
-- **播放控制**：支持单步执行、自动播放、暂停以及 3 档播放速度调节
-- **现代 UI 设计**：采用 Glassmorphism 风格、Inter 字体和 JetBrains Mono 代码字体
-
-## 技术栈
-
-- **Frontend**: React 19, TypeScript
-- **Styling**: Tailwind CSS
-- **Icons**: Lucide React
-- **AI Integration**: Google GenAI SDK（`@google/genai`）
-- **Build Tool**: Vite (Recommended) or Parcel
+| 能力 | 说明 |
+|---|---|
+| 六种运算模式 | 高精度与低精度整数的加、减、乘、除组合 |
+| 数组状态可视化 | 同步展示操作数、结果、临时变量与余数向量 |
+| 指针与中间量高亮 | 标记 `i`、`j`、进位、借位和当前计算值 |
+| 源码执行同步 | 右侧 C++ 代码随步骤高亮当前行 |
+| 播放与单步控制 | 支持上一步、下一步、自动播放、暂停和速度调整 |
+| AI 步骤讲解 | 根据当前数组与变量状态生成通俗解释 |
 
 ## 快速开始
 
-### 前置要求
+### 环境要求
 
-- Node.js (v18+)
-- Google Gemini API Key（用于 AI 解释功能）
+| 项目 | 要求 |
+|---|---|
+| Node.js | 18+，建议使用 Vite 6 支持的 LTS 版本 |
+| npm | 随 Node.js 安装 |
+| Gemini API Key | 可选，仅 AI 解释功能需要 |
 
-### 安装步骤
+### 安装与启动
 
-1. **克隆仓库**
+```bash
+git clone https://github.com/foorgange/bigint-calc-visualizer.git
+cd bigint-calc-visualizer
+npm install
+npm run dev
+```
 
-   ```bash
-   git clone https://github.com/foorgange/bigint-calc-visualizer.git
-   cd bigint-calc-visualizer
-   ```
+浏览器访问 `http://localhost:3000`。开发服务器端口由 `vite.config.ts` 配置。
 
-2. **安装依赖**
+### 第一次使用
 
-   ```bash
-   npm install
-   ```
+1. 选择运算类型。
+2. 输入两个操作数；低精度运算的第二个操作数使用普通整数。
+3. 使用单步按钮或自动播放查看数组变化。
+4. 点击 `AI Explain` 获取当前步骤解释。
 
-3. **配置环境变量**
+## AI 配置
 
-   在项目根目录创建 `.env` 文件，并填入你的 API Key：
+在项目根目录创建或更新 `.env`：
 
-   ```env
-   # .env
-   API_KEY=your_google_gemini_api_key_here
-   ```
+```env
+GEMINI_API_KEY=your_google_gemini_api_key_here
+```
 
-   > 注：如果是通过 Web 容器运行，请确保 `process.env.API_KEY` 在运行时可用
+修改环境变量后重启开发服务器。密钥只保存在本地，不要提交真实 API Key。未配置密钥时，AI 面板会提示需要配置。
 
-4. **启动项目**
+## 支持算法
 
-   ```bash
-   npm start
-   # 或
-   npm run dev
-   ```
+| 算法 | 可视化重点 |
+|---|---|
+| 高精度加法 | `A[i] + B[i] + k`，展示进位产生与传递 |
+| 高精度减法 | 比较操作数大小；结果为负时交换操作数并标记负号，展示借位 |
+| 高精度 × 低精度 | 逐位相乘并处理剩余进位 |
+| 高精度 × 高精度 | 双重循环展示 `C[i+j] += A[i] * B[j]` 与内层指针 `j` |
+| 高精度 ÷ 低精度 | 逐位试除，展示余数 `r = r * 10 + A[i]` |
+| 高精度 ÷ 高精度 | 用减法模拟除法，展示余数向量与商位计数 |
 
-## 算法可视化细节
+## 构建
 
-### 1. 高精度加法（Addition）
+```bash
+npm run build
+npm run preview
+```
 
-模拟竖式加法。
+构建产物默认输出到 `dist/`。
 
-- **逻辑**：`A[i] + B[i] + k`
-- **可视化重点**：展示进位 `k` 如何产生并传递到下一位
+## 项目结构
 
-### 2. 高精度减法（Subtraction）
+```text
+bigint-calc-visualizer/
+├── components/
+│   ├── ArrayVisualizer.tsx  # 数组、指针与中间量
+│   └── CodeViewer.tsx       # C++ 源码与当前行
+├── services/
+│   └── geminiService.ts     # Gemini 步骤解释
+├── App.tsx                  # 算法步骤生成与播放控制
+├── constants.ts             # C++ 示例代码
+├── types.ts                 # 算法与步骤状态类型
+└── vite.config.ts           # 开发服务器与环境变量
+```
 
-模拟竖式减法。
+## 许可证
 
-- **逻辑**：`A[i] - B[i] - k`
-- **特色**：自动检测 `A < B` 的情况，交换操作数计算并标记负号；展示借位 `k=1` 时的 `+10` 操作
-
-### 3. 高精度乘法（Multiplication）
-
-- **高精 × 低精**：将低精度数视为一个整体，与高精度数的每一位相乘
-- **高精 × 高精**：双重循环模拟，`C[i+j] += A[i] * B[j]`
-- **可视化重点**：展示内层循环 `j` 扫描 `B` 数组，以及结果累加到 `C` 数组特定位置的过程
-
-### 4. 高精度除法（Division）
-
-- **高精 ÷ 低精**：逐位试除，`r = r * 10 + A[i]`，商为 `r / b`，新余数为 `r % b`
-- **高精 ÷ 高精**：减法模拟除法，不断从余数中减去除数，直到余数小于除数，统计减去的次数作为商
-- **可视化重点**：动态展示余数向量 `r` 的构建和被减过程
+仓库未提供独立 `LICENSE` 文件，GitHub 未识别仓库级许可证。使用、修改或再分发前请向作者确认授权。
