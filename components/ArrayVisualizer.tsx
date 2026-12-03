@@ -270,7 +270,7 @@ export const ArrayVisualizer: React.FC<ArrayVisualizerProps> = ({ state, phase, 
                 <div>
                    <p className="text-slate-600 text-sm">商 (Quotient):</p>
                    <div className="text-2xl font-mono font-bold tracking-widest text-green-700 break-all">
-                        {isNegativeResult ? '-' : ''}{isDiv || isDivBig ? C.join('') : [...C].reverse().join('')}
+                        {isNegativeResult ? '-' : ''}{isDiv ? [...C].reverse().join('') : isDivBig ? C.join('') : [...C].reverse().join('')}
                    </div>
                 </div>
                 {(isDiv || isDivBig) && (

@@ -1,11 +1,48 @@
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ArrowLeft, ArrowRight, Play, RotateCcw, Pause, Sparkles, Settings, Calculator, Minus, Plus, X, Divide } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ArrowLeft, ArrowRight, Play, RotateCcw, Pause, Sparkles, Calculator, Minus, Plus, X, Divide } from 'lucide-react';
 import { CodeViewer } from './components/CodeViewer';
 import { ArrayVisualizer } from './components/ArrayVisualizer';
 import { explainStep } from './services/geminiService';
 import { StepSnapshot, AlgorithmPhase, VariableState, AlgorithmType } from './types';
 import { DEFAULT_NUM1, DEFAULT_NUM2, CPP_CODE_ADD, CPP_CODE_SUB, CPP_CODE_MUL, CPP_CODE_MUL_BIG, CPP_CODE_DIV, CPP_CODE_DIV_BIG } from './constants';
+
+const MAX_INPUT_LENGTH = 256;
+const MAX_STEPS = 5000;
+const MAX_INT = 2_147_483_647;
+
+class InputValidationError extends Error {}
+class StepBudgetExceededError extends Error {}
+
+const normalizeDigits = (value: string, label: string): string => {
+  if (!value) throw new InputValidationError(`${label}不能为空。`);
+  if (!/^\d+$/.test(value)) throw new InputValidationError(`${label}只能包含数字。`);
+  if (value.length > MAX_INPUT_LENGTH) {
+    throw new InputValidationError(`${label}长度不能超过 ${MAX_INPUT_LENGTH} 位。`);
+  }
+  return value.replace(/^0+/, '') || '0';
+};
+
+const normalizeInputs = (algorithm: AlgorithmType, a: string, b: string) => {
+  const num1 = normalizeDigits(a, '数值 A');
+  const num2 = normalizeDigits(b, algorithm === AlgorithmType.MUL || algorithm === AlgorithmType.DIV ? '数值 b' : '数值 B');
+
+  if ((algorithm === AlgorithmType.MUL || algorithm === AlgorithmType.DIV)
+      && (!Number.isSafeInteger(Number(num2)) || Number(num2) > MAX_INT)) {
+    throw new InputValidationError(`标量 b 必须是 0 到 ${MAX_INT} 之间的整数。`);
+  }
+
+  if ((algorithm === AlgorithmType.DIV || algorithm === AlgorithmType.DIV_BIG) && num2 === '0') {
+    throw new InputValidationError('除数不能为 0。');
+  }
+
+  return { num1, num2 };
+};
+
+const createStepSink = (steps: StepSnapshot[]) => (step: StepSnapshot): void => {
+  if (steps.length >= MAX_STEPS) throw new StepBudgetExceededError();
+  steps.push(step);
+};
 
 const App: React.FC = () => {
   // Inputs
@@ -16,20 +53,24 @@ const App: React.FC = () => {
   // Playback State
   const [history, setHistory] = useState<StepSnapshot[]>([]);
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1000);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   // AI State
+  const [apiKey, setApiKey] = useState(() => sessionStorage.getItem('geminiApiKey') ?? '');
   const [aiExplanation, setAiExplanation] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
+  const aiRequestIdRef = useRef(0);
 
   // --- Addition Logic ---
   const generateAddSteps = (a: string, b: string): StepSnapshot[] => {
     const steps: StepSnapshot[] = [];
+    const pushStep = createStepSink(steps);
     const currentVars: VariableState = { A: [], B: [], C: [], k: 0, i: 0, currentVal: null };
 
-    steps.push({
+    pushStep({
       algorithm: AlgorithmType.ADD,
       phase: AlgorithmPhase.INPUT,
       variables: JSON.parse(JSON.stringify(currentVars)),
@@ -40,7 +81,7 @@ const App: React.FC = () => {
     for (let i = a.length - 1; i >= 0; i--) currentVars.A.push(parseInt(a[i]));
     for (let i = b.length - 1; i >= 0; i--) currentVars.B.push(parseInt(b[i]));
 
-    steps.push({
+    pushStep({
       algorithm: AlgorithmType.ADD,
       phase: AlgorithmPhase.PREPARE,
       variables: JSON.parse(JSON.stringify(currentVars)),
@@ -53,7 +94,7 @@ const App: React.FC = () => {
         currentVars.i = i;
         currentVars.currentVal = null;
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.ADD,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -66,7 +107,7 @@ const App: React.FC = () => {
         let tempK = currentVars.k + valA + valB;
         currentVars.currentVal = tempK;
 
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.ADD,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -77,7 +118,7 @@ const App: React.FC = () => {
         const digit = tempK % 10;
         currentVars.C.push(digit);
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.ADD,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -87,7 +128,7 @@ const App: React.FC = () => {
 
         currentVars.k = Math.floor(tempK / 10);
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.ADD,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -99,7 +140,7 @@ const App: React.FC = () => {
 
     if (currentVars.k > 0) {
         currentVars.C.push(1);
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.ADD,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -108,7 +149,7 @@ const App: React.FC = () => {
         });
     }
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.ADD,
         phase: AlgorithmPhase.FINISH,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -122,10 +163,11 @@ const App: React.FC = () => {
   // --- Subtraction Logic ---
   const generateSubSteps = (aStr: string, bStr: string): StepSnapshot[] => {
     const steps: StepSnapshot[] = [];
+    const pushStep = createStepSink(steps);
     const currentVars: VariableState = { A: [], B: [], C: [], k: 0, i: 0, currentVal: null };
     const toVec = (s: string) => s.split('').reverse().map(Number);
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.SUB,
         phase: AlgorithmPhase.INPUT,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -138,7 +180,7 @@ const App: React.FC = () => {
     currentVars.A = [...vecA];
     currentVars.B = [...vecB];
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.SUB,
         phase: AlgorithmPhase.PREPARE,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -162,7 +204,7 @@ const App: React.FC = () => {
     currentVars.A = [...mainA];
     currentVars.B = [...mainB];
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.SUB,
         phase: AlgorithmPhase.COMPARE,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -178,7 +220,7 @@ const App: React.FC = () => {
         currentVars.i = i;
         currentVars.currentVal = null;
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.SUB,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -190,7 +232,7 @@ const App: React.FC = () => {
         let t = mainA[i] - currentVars.k;
         currentVars.currentVal = t;
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.SUB,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -202,7 +244,7 @@ const App: React.FC = () => {
         if (i < mainB.length) {
             t -= mainB[i];
             currentVars.currentVal = t;
-             steps.push({
+             pushStep({
                 algorithm: AlgorithmType.SUB,
                 phase: AlgorithmPhase.LOOP,
                 variables: JSON.parse(JSON.stringify(currentVars)),
@@ -215,7 +257,7 @@ const App: React.FC = () => {
         if (t < 0) {
             t += 10;
             currentVars.k = 1;
-            steps.push({
+            pushStep({
                 algorithm: AlgorithmType.SUB,
                 phase: AlgorithmPhase.LOOP,
                 variables: { ...JSON.parse(JSON.stringify(currentVars)), currentVal: t - 10 }, 
@@ -225,7 +267,7 @@ const App: React.FC = () => {
             });
         } else {
             currentVars.k = 0;
-            steps.push({
+            pushStep({
                 algorithm: AlgorithmType.SUB,
                 phase: AlgorithmPhase.LOOP,
                 variables: JSON.parse(JSON.stringify(currentVars)),
@@ -237,7 +279,7 @@ const App: React.FC = () => {
         
         currentVars.currentVal = t; 
         currentVars.C.push(t);
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.SUB,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -250,7 +292,7 @@ const App: React.FC = () => {
     currentVars.currentVal = null;
     currentVars.i = mainA.length;
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.SUB,
         phase: AlgorithmPhase.TRIM,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -266,7 +308,7 @@ const App: React.FC = () => {
     }
     
     if (popped) {
-         steps.push({
+         pushStep({
             algorithm: AlgorithmType.SUB,
             phase: AlgorithmPhase.TRIM,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -276,7 +318,7 @@ const App: React.FC = () => {
         });
     }
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.SUB,
         phase: AlgorithmPhase.FINISH,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -291,9 +333,10 @@ const App: React.FC = () => {
   // --- Multiplication Logic ---
   const generateMulSteps = (aStr: string, bStr: string): StepSnapshot[] => {
     const steps: StepSnapshot[] = [];
+    const pushStep = createStepSink(steps);
     const currentVars: VariableState = { A: [], B: [], C: [], k: 0, i: 0, currentVal: null, b_val: 0 };
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.MUL,
         phase: AlgorithmPhase.INPUT,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -305,7 +348,7 @@ const App: React.FC = () => {
     const bInt = parseInt(bStr);
     currentVars.b_val = isNaN(bInt) ? 0 : bInt;
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.MUL,
         phase: AlgorithmPhase.PREPARE,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -320,7 +363,7 @@ const App: React.FC = () => {
         currentVars.currentVal = null;
         let t = currentVars.k; 
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.MUL,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -331,7 +374,7 @@ const App: React.FC = () => {
         t += currentVars.A[i] * currentVars.b_val;
         currentVars.currentVal = t;
 
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.MUL,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -340,7 +383,7 @@ const App: React.FC = () => {
         });
 
         currentVars.C.push(t % 10);
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.MUL,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -349,7 +392,7 @@ const App: React.FC = () => {
         });
 
         currentVars.k = Math.floor(t / 10);
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.MUL,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -362,7 +405,7 @@ const App: React.FC = () => {
     currentVars.currentVal = currentVars.k;
 
     while(currentVars.k > 0) {
-         steps.push({
+         pushStep({
             algorithm: AlgorithmType.MUL,
             phase: AlgorithmPhase.FLUSH,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -373,7 +416,7 @@ const App: React.FC = () => {
         let t = currentVars.k;
         currentVars.C.push(t % 10);
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.MUL,
             phase: AlgorithmPhase.FLUSH,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -385,7 +428,7 @@ const App: React.FC = () => {
         currentVars.currentVal = currentVars.k;
     }
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.MUL,
         phase: AlgorithmPhase.TRIM,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -400,7 +443,7 @@ const App: React.FC = () => {
     }
     
     if (popped) {
-         steps.push({
+         pushStep({
             algorithm: AlgorithmType.MUL,
             phase: AlgorithmPhase.TRIM,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -409,7 +452,7 @@ const App: React.FC = () => {
         });
     }
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.MUL,
         phase: AlgorithmPhase.FINISH,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -423,6 +466,7 @@ const App: React.FC = () => {
   // --- Multiplication Big Logic ---
   const generateMulBigSteps = (aStr: string, bStr: string): StepSnapshot[] => {
     const steps: StepSnapshot[] = [];
+    const pushStep = createStepSink(steps);
     const initSize = aStr.length + bStr.length + 5;
     const currentVars: VariableState = { 
         A: [], 
@@ -434,7 +478,7 @@ const App: React.FC = () => {
         currentVal: null 
     };
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.MUL_BIG,
         phase: AlgorithmPhase.INPUT,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -445,7 +489,7 @@ const App: React.FC = () => {
     for (let i = aStr.length - 1; i >= 0; i--) currentVars.A.push(parseInt(aStr[i]));
     for (let i = bStr.length - 1; i >= 0; i--) currentVars.B.push(parseInt(bStr[i]));
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.MUL_BIG,
         phase: AlgorithmPhase.PREPARE,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -458,7 +502,7 @@ const App: React.FC = () => {
         for (let j = 0; j < currentVars.B.length; j++) {
             currentVars.j = j;
             
-            steps.push({
+            pushStep({
                 algorithm: AlgorithmType.MUL_BIG,
                 phase: AlgorithmPhase.LOOP,
                 variables: JSON.parse(JSON.stringify(currentVars)),
@@ -468,7 +512,7 @@ const App: React.FC = () => {
 
             currentVars.C[i + j] += currentVars.A[i] * currentVars.B[j];
             
-            steps.push({
+            pushStep({
                 algorithm: AlgorithmType.MUL_BIG,
                 phase: AlgorithmPhase.LOOP,
                 variables: JSON.parse(JSON.stringify(currentVars)),
@@ -478,7 +522,7 @@ const App: React.FC = () => {
 
             currentVars.C[i + j + 1] += Math.floor(currentVars.C[i + j] / 10);
 
-            steps.push({
+            pushStep({
                 algorithm: AlgorithmType.MUL_BIG,
                 phase: AlgorithmPhase.LOOP,
                 variables: JSON.parse(JSON.stringify(currentVars)),
@@ -488,7 +532,7 @@ const App: React.FC = () => {
 
             currentVars.C[i + j] %= 10;
 
-            steps.push({
+            pushStep({
                 algorithm: AlgorithmType.MUL_BIG,
                 phase: AlgorithmPhase.LOOP,
                 variables: JSON.parse(JSON.stringify(currentVars)),
@@ -498,7 +542,7 @@ const App: React.FC = () => {
         }
     }
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.MUL_BIG,
         phase: AlgorithmPhase.TRIM,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -513,7 +557,7 @@ const App: React.FC = () => {
     }
     
     if (popped) {
-         steps.push({
+         pushStep({
             algorithm: AlgorithmType.MUL_BIG,
             phase: AlgorithmPhase.TRIM,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -522,7 +566,7 @@ const App: React.FC = () => {
         });
     }
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.MUL_BIG,
         phase: AlgorithmPhase.FINISH,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -536,10 +580,11 @@ const App: React.FC = () => {
   // --- Division Logic (Scalar) ---
   const generateDivSteps = (aStr: string, bStr: string): StepSnapshot[] => {
     const steps: StepSnapshot[] = [];
+    const pushStep = createStepSink(steps);
     // Note: DIV A is MSD first.
     const currentVars: VariableState = { A: [], B: [], C: [], k: 0, i: 0, currentVal: null, r_val: 0, b_val: 0 };
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV,
         phase: AlgorithmPhase.INPUT,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -551,10 +596,9 @@ const App: React.FC = () => {
     // A stores MSD at index 0
     for (let i = 0; i < aStr.length; i++) currentVars.A.push(parseInt(aStr[i]));
     const bInt = parseInt(bStr);
-    currentVars.b_val = isNaN(bInt) ? 1 : bInt;
-    if (currentVars.b_val === 0) currentVars.b_val = 1; // Avoid div by zero
+    currentVars.b_val = bInt;
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV,
         phase: AlgorithmPhase.PREPARE,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -565,7 +609,7 @@ const App: React.FC = () => {
     for(let i = 0; i < currentVars.A.length; i++) {
         currentVars.i = i;
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.DIV,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -578,7 +622,7 @@ const App: React.FC = () => {
         currentVars.r_val = oldR * 10 + currentVars.A[i];
         currentVars.currentVal = currentVars.r_val; // Use currentVal to show r update in detail panel
 
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.DIV,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -590,7 +634,7 @@ const App: React.FC = () => {
         const q = Math.floor(currentVars.r_val / currentVars.b_val);
         currentVars.C.push(q);
 
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.DIV,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -601,7 +645,7 @@ const App: React.FC = () => {
         // r %= B
         currentVars.r_val = currentVars.r_val % currentVars.b_val;
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.DIV,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -631,7 +675,7 @@ const App: React.FC = () => {
     // I will modify C in place.
     currentVars.C.reverse();
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV,
         phase: AlgorithmPhase.PREPARE,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -643,7 +687,7 @@ const App: React.FC = () => {
         currentVars.C.pop();
     }
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV,
         phase: AlgorithmPhase.TRIM,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -651,7 +695,7 @@ const App: React.FC = () => {
         highlightLine: 15
     });
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV,
         phase: AlgorithmPhase.FINISH,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -665,9 +709,10 @@ const App: React.FC = () => {
   // --- Division Logic (Big) ---
   const generateDivBigSteps = (aStr: string, bStr: string): StepSnapshot[] => {
     const steps: StepSnapshot[] = [];
+    const pushStep = createStepSink(steps);
     const currentVars: VariableState = { A: [], B: [], C: [], k: 0, i: 0, r_vec: [], cnt: 0, currentVal: null };
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV_BIG,
         phase: AlgorithmPhase.INPUT,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -679,7 +724,7 @@ const App: React.FC = () => {
     for (let i = 0; i < aStr.length; i++) currentVars.A.push(parseInt(aStr[i]));
     for (let i = 0; i < bStr.length; i++) currentVars.B.push(parseInt(bStr[i]));
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV_BIG,
         phase: AlgorithmPhase.PREPARE,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -720,7 +765,7 @@ const App: React.FC = () => {
         // r.push_back(A[i])
         currentVars.r_vec!.push(currentVars.A[i]);
         
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.DIV_BIG,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -735,7 +780,7 @@ const App: React.FC = () => {
 
         // while(r >= B)
         while(ge(currentVars.r_vec!, currentVars.B)) {
-            steps.push({
+            pushStep({
                 algorithm: AlgorithmType.DIV_BIG,
                 phase: AlgorithmPhase.LOOP,
                 variables: JSON.parse(JSON.stringify(currentVars)),
@@ -746,7 +791,7 @@ const App: React.FC = () => {
             subVector(currentVars.r_vec!, currentVars.B);
             currentVars.cnt!++;
             
-            steps.push({
+            pushStep({
                 algorithm: AlgorithmType.DIV_BIG,
                 phase: AlgorithmPhase.LOOP,
                 variables: JSON.parse(JSON.stringify(currentVars)),
@@ -756,7 +801,7 @@ const App: React.FC = () => {
         }
         
         currentVars.C.push(currentVars.cnt!);
-        steps.push({
+        pushStep({
             algorithm: AlgorithmType.DIV_BIG,
             phase: AlgorithmPhase.LOOP,
             variables: JSON.parse(JSON.stringify(currentVars)),
@@ -770,7 +815,7 @@ const App: React.FC = () => {
         currentVars.C.shift();
     }
     
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV_BIG,
         phase: AlgorithmPhase.TRIM,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -778,7 +823,7 @@ const App: React.FC = () => {
         highlightLine: 35
     });
 
-    steps.push({
+    pushStep({
         algorithm: AlgorithmType.DIV_BIG,
         phase: AlgorithmPhase.FINISH,
         variables: JSON.parse(JSON.stringify(currentVars)),
@@ -791,19 +836,34 @@ const App: React.FC = () => {
 
   // Generate Steps Effect
   useEffect(() => {
-    let steps = [];
-    if (algoType === AlgorithmType.ADD) steps = generateAddSteps(num1Str, num2Str);
-    else if (algoType === AlgorithmType.SUB) steps = generateSubSteps(num1Str, num2Str);
-    else if (algoType === AlgorithmType.MUL) steps = generateMulSteps(num1Str, num2Str);
-    else if (algoType === AlgorithmType.MUL_BIG) steps = generateMulBigSteps(num1Str, num2Str);
-    else if (algoType === AlgorithmType.DIV) steps = generateDivSteps(num1Str, num2Str);
-    else if (algoType === AlgorithmType.DIV_BIG) steps = generateDivBigSteps(num1Str, num2Str);
-    
+    let steps: StepSnapshot[] = [];
+    try {
+      const { num1, num2 } = normalizeInputs(algoType, num1Str, num2Str);
+      if (algoType === AlgorithmType.ADD) steps = generateAddSteps(num1, num2);
+      else if (algoType === AlgorithmType.SUB) steps = generateSubSteps(num1, num2);
+      else if (algoType === AlgorithmType.MUL) steps = generateMulSteps(num1, num2);
+      else if (algoType === AlgorithmType.MUL_BIG) steps = generateMulBigSteps(num1, num2);
+      else if (algoType === AlgorithmType.DIV) steps = generateDivSteps(num1, num2);
+      else if (algoType === AlgorithmType.DIV_BIG) steps = generateDivBigSteps(num1, num2);
+      setErrorMessage(null);
+    } catch (error) {
+      steps = [];
+      setErrorMessage(error instanceof StepBudgetExceededError
+        ? `步骤数超过 ${MAX_STEPS}，请缩短输入后重试。`
+        : error instanceof Error ? error.message : '生成步骤失败。');
+    }
+
     setHistory(steps);
     setCurrentStepIndex(0);
     setIsPlaying(false);
     setAiExplanation(null);
   }, [num1Str, num2Str, algoType]);
+
+  useEffect(() => {
+    aiRequestIdRef.current += 1;
+    setIsAiLoading(false);
+    setAiExplanation(null);
+  }, [history, currentStepIndex]);
 
   // Timer
   useEffect(() => {
@@ -845,11 +905,24 @@ const App: React.FC = () => {
   };
 
   const handleAskAI = async () => {
-    setIsAiLoading(true);
     const step = history[currentStepIndex];
-    const explanation = await explainStep(step, num1Str, num2Str);
-    setAiExplanation(explanation);
-    setIsAiLoading(false);
+    if (!step) return;
+
+    const requestId = ++aiRequestIdRef.current;
+    setIsAiLoading(true);
+    setAiExplanation(null);
+    try {
+      const explanation = await explainStep(step, num1Str, num2Str, apiKey);
+      if (requestId === aiRequestIdRef.current) setAiExplanation(explanation);
+    } finally {
+      if (requestId === aiRequestIdRef.current) setIsAiLoading(false);
+    }
+  };
+
+  const handleApiKeyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    setApiKey(value);
+    sessionStorage.setItem('geminiApiKey', value);
   };
 
   const handleNumChange = (setter: React.Dispatch<React.SetStateAction<string>>) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -872,8 +945,6 @@ const App: React.FC = () => {
   };
 
   const currentStep = history[currentStepIndex];
-
-  if (!currentStep) return <div className="flex h-screen items-center justify-center">Loading...</div>;
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col text-slate-800 font-sans">
@@ -960,10 +1031,11 @@ const App: React.FC = () => {
 
                 <div className="flex flex-wrap gap-4 items-end">
                     <div className="flex-1 min-w-[150px]">
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">
+                        <label htmlFor="num1" className="block text-xs font-semibold text-slate-500 uppercase mb-1">
                             数值 A (BigInt)
                         </label>
                         <input 
+                            id="num1"
                             type="text" 
                             value={num1Str}
                             onChange={handleNumChange(setNum1Str)}
@@ -975,10 +1047,11 @@ const App: React.FC = () => {
                         {algoType === AlgorithmType.ADD ? '+' : (algoType === AlgorithmType.SUB ? '-' : (algoType.includes('MUL') ? '×' : '÷'))}
                     </div>
                     <div className="flex-1 min-w-[150px]">
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">
+                        <label htmlFor="num2" className="block text-xs font-semibold text-slate-500 uppercase mb-1">
                             {algoType === AlgorithmType.MUL || algoType === AlgorithmType.DIV ? '数值 b (int)' : '数值 B (BigInt)'}
                         </label>
                         <input 
+                            id="num2"
                             type="text" 
                             value={num2Str}
                             onChange={handleNumChange(setNum2Str)}
@@ -994,13 +1067,29 @@ const App: React.FC = () => {
                     )}
                     </div>
                 </div>
+
+                <div>
+                    <label htmlFor="gemini-api-key" className="block text-xs font-semibold text-slate-500 uppercase mb-1">
+                        Gemini API Key
+                    </label>
+                    <input
+                        id="gemini-api-key"
+                        type="password"
+                        value={apiKey}
+                        onChange={handleApiKeyChange}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="可选，仅保存在当前浏览器会话"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg focus:ring-2 focus:ring-purple-500 font-mono text-sm"
+                    />
+                </div>
             </div>
 
             {/* Progress */}
             <div className="mb-4">
                 <div className="flex justify-between text-xs text-slate-500 mb-1">
                     <span>Progress</span>
-                    <span>{currentStepIndex + 1} / {history.length}</span>
+                    <span>{history.length ? currentStepIndex + 1 : 0} / {history.length}</span>
                 </div>
                 <div className="w-full bg-slate-200 rounded-full h-2">
                     <div 
@@ -1008,30 +1097,37 @@ const App: React.FC = () => {
                         ${algoType === AlgorithmType.ADD ? 'bg-indigo-600' : 
                         (algoType === AlgorithmType.SUB ? 'bg-emerald-600' : 
                         (algoType.includes('MUL') ? 'bg-rose-600' : 'bg-purple-600'))}`}
-                        style={{ width: `${((currentStepIndex + 1) / history.length) * 100}%` }}
+                        style={{ width: `${history.length ? ((currentStepIndex + 1) / history.length) * 100 : 0}%` }}
                     ></div>
                 </div>
             </div>
 
             {/* Visualizer */}
             <div className="flex-1 min-h-[400px] mb-6 relative">
-                 <ArrayVisualizer 
-                    state={currentStep.variables} 
-                    phase={currentStep.phase} 
-                    algorithm={algoType}
-                    isNegativeResult={currentStep.isNegativeResult}
-                 />
+                 {currentStep ? (
+                     <ArrayVisualizer
+                        state={currentStep.variables}
+                        phase={currentStep.phase}
+                        algorithm={algoType}
+                        isNegativeResult={currentStep.isNegativeResult}
+                    />
+                 ) : (
+                     <div role="alert" className="flex h-full min-h-[300px] items-center justify-center rounded-xl border border-red-200 bg-red-50 p-6 text-center text-red-700">
+                         {errorMessage || '正在生成步骤...'}
+                     </div>
+                 )}
             </div>
 
             {/* Controls */}
             <div className="bg-white p-4 rounded-xl shadow-lg border border-slate-200 flex justify-between items-center sticky bottom-0 z-20">
                 <div className="flex space-x-2">
-                    <button onClick={handlePrev} disabled={currentStepIndex === 0} className="p-2 rounded-lg hover:bg-slate-100 disabled:opacity-30 text-slate-700 transition-colors">
+                    <button onClick={handlePrev} aria-label="上一步" disabled={currentStepIndex === 0} className="p-2 rounded-lg hover:bg-slate-100 disabled:opacity-30 text-slate-700 transition-colors">
                         <ArrowLeft size={24} />
                     </button>
                     
                     <button 
                         onClick={() => setIsPlaying(!isPlaying)} 
+                        disabled={!currentStep}
                         className={`
                             flex items-center space-x-2 px-6 py-2 rounded-lg font-bold text-white transition-all
                             ${isPlaying ? 'bg-amber-500 hover:bg-amber-600' : 
@@ -1043,7 +1139,7 @@ const App: React.FC = () => {
                         {isPlaying ? <><Pause size={20} /><span>Pause</span></> : <><Play size={20} /><span>Play</span></>}
                     </button>
 
-                    <button onClick={handleNext} disabled={currentStepIndex === history.length - 1} className="p-2 rounded-lg hover:bg-slate-100 disabled:opacity-30 text-slate-700 transition-colors">
+                    <button onClick={handleNext} aria-label="下一步" disabled={!currentStep || currentStepIndex === history.length - 1} className="p-2 rounded-lg hover:bg-slate-100 disabled:opacity-30 text-slate-700 transition-colors">
                         <ArrowRight size={24} />
                     </button>
 
@@ -1055,7 +1151,7 @@ const App: React.FC = () => {
                 <div className="flex items-center">
                      <button
                         onClick={handleAskAI}
-                        disabled={isAiLoading}
+                        disabled={isAiLoading || !currentStep}
                         className="flex items-center space-x-2 px-4 py-2 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white rounded-full text-sm font-medium shadow-md transition-all disabled:opacity-70"
                      >
                          <Sparkles size={16} />
@@ -1068,7 +1164,7 @@ const App: React.FC = () => {
              <div className="mt-4 grid grid-cols-1 gap-4">
                  <div className={`bg-white border-l-4 ${algoType === AlgorithmType.ADD ? 'border-indigo-500' : (algoType === AlgorithmType.SUB ? 'border-emerald-500' : (algoType.includes('MUL') ? 'border-rose-500' : 'border-purple-500'))} p-4 rounded-r-lg shadow-sm`}>
                      <h3 className="font-bold text-slate-800 text-lg mb-1">Current Action</h3>
-                     <p className="text-slate-600 text-lg">{currentStep.description}</p>
+                     <p className="text-slate-600 text-lg">{currentStep?.description ?? errorMessage}</p>
                  </div>
                  
                  {aiExplanation && (
@@ -1086,7 +1182,7 @@ const App: React.FC = () => {
 
         {/* Code Panel */}
         <div className="hidden md:flex md:w-1/3 lg:w-1/4 bg-slate-900 p-4 border-l border-slate-800 flex-col">
-            <CodeViewer code={getCode()} highlightLine={currentStep.highlightLine} />
+            <CodeViewer code={getCode()} highlightLine={currentStep?.highlightLine ?? 0} />
         </div>
 
       </main>

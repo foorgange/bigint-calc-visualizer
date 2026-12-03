@@ -2,18 +2,14 @@
 import { GoogleGenAI } from "@google/genai";
 import { StepSnapshot, AlgorithmType } from "../types";
 
-const getClient = () => {
-  const apiKey = process.env.API_KEY;
-  if (!apiKey) {
-    console.warn("API Key not found in process.env.API_KEY");
-    return null;
-  }
+const getClient = (apiKey: string) => {
+  if (!apiKey) return null;
   return new GoogleGenAI({ apiKey });
 };
 
-export const explainStep = async (step: StepSnapshot, num1: string, num2: string): Promise<string> => {
-  const ai = getClient();
-  if (!ai) return "请配置 API Key 以获取 AI 解释。";
+export const explainStep = async (step: StepSnapshot, num1: string, num2: string, apiKey: string): Promise<string> => {
+  const ai = getClient(apiKey);
+  if (!ai) return "请输入 Gemini API Key 以获取 AI 解释。";
 
   let algoName = "";
   if (step.algorithm === AlgorithmType.ADD) algoName = "高精度加法";

@@ -24,7 +24,7 @@ export const CodeViewer: React.FC<CodeViewerProps> = ({ code, highlightLine }) =
               className={`flex leading-6 ${isHighlighted ? 'bg-blue-900/50 -mx-4 px-4 border-l-4 border-blue-400' : ''}`}
             >
               <span className="text-slate-500 w-8 flex-shrink-0 select-none text-right mr-4">{lineNumber}</span>
-              <span className={`${isHighlighted ? 'text-white font-bold' : 'text-slate-300'}`}>
+              <span className={`${isHighlighted ? 'text-white font-bold' : 'text-slate-300'} whitespace-pre`}>
                 {line}
               </span>
             </div>
